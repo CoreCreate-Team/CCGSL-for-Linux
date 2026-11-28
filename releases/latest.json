@@ -1,0 +1,16 @@
+{
+  "note": "CCGSL for Linux 的发行清单。发行包由 GitHub Releases 提供。私有仓库附件需要账号权限。",
+  "schema": 1,
+  "version": "1.5.5",
+  "tag": "v1.5.5",
+  "published_at": "2026-11-28T11:30:08Z",
+  "release_url": "https://github.com/CoreCreate-Team/CCGSL-for-Linux/releases/tag/v1.5.5",
+  "assets": [
+    {
+      "name": "ccgsl-linux-1.5.5.tar.gz",
+      "sha256": "d4dc08197b289f4facfa81d463690ef87d0613f228d8f4bbb1087ec68960c1c4",
+      "size": 5966622,
+      "url": "https://github.com/CoreCreate-Team/CCGSL-for-Linux/releases/download/v1.5.5/ccgsl-linux-1.5.5.tar.gz"
+    }
+  ]
+}
