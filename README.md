@@ -15,9 +15,9 @@ CCGSL for Linux 是运行在 Linux 上的游戏开服和管理工具。服务器
 
 ## 下载 v1.5.5
 
-[GitHub](https://github.com/CoreCreate-Team/CCGSL-for-Linux) 提供源码和发行版，[Gitee](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux) 作为源码镜像。访问私有仓库和下载发行包需要获得对应权限。
+[GitHub](https://github.com/CoreCreate-Team/CCGSL-for-Linux) 是主仓库，[Gitee](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux) 提供源码镜像和发行版。两个仓库均可公开访问。
 
-登录有权限的 GitHub 账号，在 [v1.5.5 发行页](https://github.com/CoreCreate-Team/CCGSL-for-Linux/releases/tag/v1.5.5) 下载以下文件，并将它们放在 Debian 服务器的同一目录。发行包适用于 Linux x86-64（`uname -m` 显示 `x86_64`）。ARM64 可从源码构建，游戏和运行时是否支持 ARM64 取决于对应上游。
+从 [Gitee v1.5.5](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/tag/v1.5.5) 或 [GitHub v1.5.5](https://github.com/CoreCreate-Team/CCGSL-for-Linux/releases/tag/v1.5.5) 下载以下文件，并将它们放在 Debian 服务器的同一目录。发行包适用于 Linux x86-64（`uname -m` 显示 `x86_64`）。ARM64 可从源码构建，游戏和运行时是否支持 ARM64 取决于对应上游。
 
 - `ccgsl-linux-1.5.5.tar.gz`
 - `ccgsl-linux-1.5.5.tar.gz.sha256`
@@ -34,24 +34,18 @@ sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256
 
 ### 一条命令安装 v1.5.5
 
-服务器装好 [GitHub CLI](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) 后，用有仓库访问权限的账号执行一次 `gh auth login --hostname github.com`。之后复制整个命令块执行一次。命令会从 GitHub 下载指定版本的脚本和发行包，校验通过后再安装。
+在已安装 `curl` 的 Linux x86-64 服务器上复制整个命令块执行一次。命令从 GitHub 下载 v1.5.5 标签下的安装脚本和发行清单，再由脚本下载发行包并校验 SHA-256，通过后开始安装。无需 GitHub 账号或令牌。
 
 ```bash
 (
   set -e
-  repo=CoreCreate-Team/CCGSL-for-Linux
-  version=1.5.5
-  archive="ccgsl-linux-$version.tar.gz"
+  release_base=https://raw.githubusercontent.com/CoreCreate-Team/CCGSL-for-Linux/v1.5.5
   work_dir=$(mktemp -d)
-  trap 'rm -f -- "$work_dir/ccgsl-install.sh" "$work_dir/$archive" "$work_dir/$archive.sha256"; rmdir -- "$work_dir"' EXIT
-  cd "$work_dir"
-  gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' \
-    "repos/$repo/contents/ccgsl-install.sh?ref=v$version" > ccgsl-install.sh
-  gh release download "v$version" --repo "github.com/$repo" \
-    --pattern "$archive" --pattern "$archive.sha256"
-  sha256sum -c "$archive.sha256"
-  sudo bash ./ccgsl-install.sh --binary "./$archive" \
-    --sha256 "$(awk 'NR == 1 { print $1 }' "$archive.sha256")" \
+  trap 'rm -f -- "$work_dir/ccgsl-install.sh" "$work_dir/release.json"; rmdir -- "$work_dir"' EXIT
+  curl -fsSL "$release_base/ccgsl-install.sh" -o "$work_dir/ccgsl-install.sh"
+  curl -fsSL "$release_base/releases/latest.json" -o "$work_dir/release.json"
+  sudo bash "$work_dir/ccgsl-install.sh" --version 1.5.5 \
+    --manifest "$work_dir/release.json" \
     --host 127.0.0.1 --port 8080 --no-mirror
 )
 ```
@@ -97,18 +91,18 @@ sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256 &&
 
 ### 程序内更新源
 
-从当前主分支构建的版本默认从 [Gitee Linux 发行版](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases) 检查和下载更新。Gitee 需要发布对应的 Linux 压缩包，并在发行清单或同名 `.sha256` 附件中提供摘要。
+从当前主分支构建的版本默认从 [Gitee Linux 发行版](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases) 检查和下载更新。公开发行版可直接检查和下载。每个版本需要在发行清单或同名 `.sha256` 附件中提供摘要。
 
 对于私有 Gitee 仓库，请为程序单独配置仅有该仓库读取权限的凭据。把凭据保存到运行用户可读的 `0600` 文件，用 `CCGSL_GITEE_UPDATE_TOKEN_FILE` 指向该文件的绝对路径。systemd 安装可通过 `sudo systemctl edit ccgsl.service` 在 `[Service]` 下设置该环境变量，再重启服务。设置页面只显示更新源地址。
 
-已发布的 v1.5.5 二进制仍使用 GitHub 更新地址。要升级这个版本，可以用授权账号下载新发行包，再按上面的本地方式升级。
+已发布的 v1.5.5 二进制仍使用 GitHub 更新地址。获得采用 Gitee 更新源的新版发行包后，可按上面的本地方式升级。
 
 ## 从源码构建
 
-需要 Go 1.24 或更高版本，以及 Node.js 22.12 或更高版本。已配置 GitHub SSH 的用户可以执行：
+需要 Go 1.24 或更高版本，以及 Node.js 22.12 或更高版本。使用以下命令构建：
 
 ```bash
-git clone git@github.com:CoreCreate-Team/CCGSL-for-Linux.git &&
+git clone https://github.com/CoreCreate-Team/CCGSL-for-Linux.git &&
   cd CCGSL-for-Linux &&
   (cd frontend && npm ci && npm run build) &&
   mkdir -p backend/ui bin &&
