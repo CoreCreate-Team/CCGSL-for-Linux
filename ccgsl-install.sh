@@ -829,7 +829,8 @@ fi
 # ---------------------------------------------------------------------------
 step "2/7 依赖检查与环境准备"
 
-TMP_ROOT="$(mktemp -d "/tmp/ccgsl-install.XXXXXX")"
+TMP_ROOT="$(mktemp -d "${TMP_PARENT%/}/ccgsl-install.XXXXXX")" \
+  || die 3 "无法在 $TMP_PARENT 创建安装临时目录"
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM

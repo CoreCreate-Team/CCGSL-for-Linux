@@ -13,38 +13,38 @@ CCGSL for Linux 是运行在 Linux 上的游戏开服和管理工具。服务器
 | 备份与恢复 | 支持本地备份、CCGSL 云存档上传和恢复。跨平台恢复后，按目标 Linux 服务器的运行环境核对核心、Java 和启动参数。 |
 | AI 和 MCP | 支持 AI 开服助手、OpenAI 兼容接口及 MCP HTTP、stdio 接入。Web 界面中的 AI 写操作需要确认。 |
 
-## 下载 v1.5.5
+## 下载 v1.5.6
 
 [GitHub](https://github.com/CoreCreate-Team/CCGSL-for-Linux) 是主仓库，[Gitee](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux) 提供源码镜像和发行版。两个仓库均可公开访问。
 
-从 [Gitee v1.5.5](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/tag/v1.5.5) 或 [GitHub v1.5.5](https://github.com/CoreCreate-Team/CCGSL-for-Linux/releases/tag/v1.5.5) 下载以下文件，并将它们放在 Debian 服务器的同一目录。发行包适用于 Linux x86-64（`uname -m` 显示 `x86_64`）。ARM64 可从源码构建，游戏和运行时是否支持 ARM64 取决于对应上游。
+从 [Gitee v1.5.6](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/tag/v1.5.6) 或 [GitHub v1.5.6](https://github.com/CoreCreate-Team/CCGSL-for-Linux/releases/tag/v1.5.6) 下载以下文件，并将它们放在 Debian 服务器的同一目录。发行包适用于 Linux x86-64（`uname -m` 显示 `x86_64`）。ARM64 可从源码构建，游戏和运行时是否支持 ARM64 取决于对应上游。
 
-- `ccgsl-linux-1.5.5.tar.gz`
-- `ccgsl-linux-1.5.5.tar.gz.sha256`
+- `ccgsl-linux-1.5.6.tar.gz`
+- `ccgsl-linux-1.5.6.tar.gz.sha256`
 
-校验发行包，成功时会显示 `ccgsl-linux-1.5.5.tar.gz: OK`。
+校验发行包，成功时会显示 `ccgsl-linux-1.5.6.tar.gz: OK`。
 
 ```bash
-sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256
+sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256
 ```
 
 ## 在 Debian 或 Ubuntu 上安装
 
 系统服务安装需要正在运行的 systemd 和 sudo 权限。
 
-### 一条命令安装 v1.5.5
+### 一条命令安装 v1.5.6
 
-在已安装 `curl` 的 Linux x86-64 服务器上复制整个命令块执行一次。命令从 GitHub 下载 v1.5.5 标签下的安装脚本和发行清单，再由脚本下载发行包并校验 SHA-256，通过后开始安装。无需 GitHub 账号或令牌。
+在已安装 `curl` 的 Linux x86-64 服务器上复制整个命令块执行一次。命令从 GitHub 下载 v1.5.6 标签下的安装脚本和发行清单，再由脚本从 Gitee 下载发行包并校验 SHA-256，通过后开始安装。无需 GitHub 账号或令牌。
 
 ```bash
 (
   set -e
-  release_base=https://raw.githubusercontent.com/CoreCreate-Team/CCGSL-for-Linux/v1.5.5
-  work_dir=$(mktemp -d)
+  release_base=https://raw.githubusercontent.com/CoreCreate-Team/CCGSL-for-Linux/v1.5.6
+  work_dir=$(mktemp -d "${CCGSL_TMPDIR:-/var/tmp}/ccgsl-release.XXXXXX")
   trap 'rm -f -- "$work_dir/ccgsl-install.sh" "$work_dir/release.json"; rmdir -- "$work_dir"' EXIT
   curl -fsSL "$release_base/ccgsl-install.sh" -o "$work_dir/ccgsl-install.sh"
   curl -fsSL "$release_base/releases/latest.json" -o "$work_dir/release.json"
-  sudo bash "$work_dir/ccgsl-install.sh" --version 1.5.5 \
+  sudo env CCGSL_TMPDIR="$work_dir" bash "$work_dir/ccgsl-install.sh" --version 1.5.6 \
     --manifest "$work_dir/release.json" \
     --host 127.0.0.1 --port 8080 --no-mirror
 )
@@ -52,12 +52,12 @@ sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256
 
 ### 从已下载的发行包安装
 
-把 [v1.5.5 安装脚本](https://github.com/CoreCreate-Team/CCGSL-for-Linux/blob/v1.5.5/ccgsl-install.sh) 放到发行包所在目录后执行。
+把 [v1.5.6 安装脚本](https://github.com/CoreCreate-Team/CCGSL-for-Linux/blob/v1.5.6/ccgsl-install.sh) 放到发行包所在目录后执行。
 
 ```bash
-sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256 &&
-  sudo bash ccgsl-install.sh --binary ./ccgsl-linux-1.5.5.tar.gz \
-    --sha256 "$(awk 'NR == 1 { print $1 }' ccgsl-linux-1.5.5.tar.gz.sha256)" \
+sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256 &&
+  sudo bash ccgsl-install.sh --binary ./ccgsl-linux-1.5.6.tar.gz \
+    --sha256 "$(awk 'NR == 1 { print $1 }' ccgsl-linux-1.5.6.tar.gz.sha256)" \
     --host 127.0.0.1 --port 8080 --no-mirror
 ```
 
@@ -76,8 +76,8 @@ sudo journalctl -u ccgsl.service -n 100 --no-pager
 仅启动已构建的程序时无需安装 Go 或 Node.js，也不需要 systemd。请用普通用户执行：
 
 ```bash
-sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256 &&
-  tar -xzf ccgsl-linux-1.5.5.tar.gz &&
+sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256 &&
+  tar -xzf ccgsl-linux-1.5.6.tar.gz &&
   ./ccgsl-linux --host 127.0.0.1 --port 8720 --data "$HOME/ccgsl-data"
 ```
 
@@ -91,11 +91,11 @@ sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256 &&
 
 ### 程序内更新源
 
-从当前主分支构建的版本默认从 [Gitee Linux 发行版](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases) 检查和下载更新。公开发行版可直接检查和下载。每个版本需要在发行清单或同名 `.sha256` 附件中提供摘要。
+从 v1.5.6 起，程序默认从 [Gitee Linux 发行版](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases) 检查和下载更新。公开发行版可直接检查和下载。每个版本需要在发行清单或同名 `.sha256` 附件中提供摘要。
 
 对于私有 Gitee 仓库，请为程序单独配置仅有该仓库读取权限的凭据。把凭据保存到运行用户可读的 `0600` 文件，用 `CCGSL_GITEE_UPDATE_TOKEN_FILE` 指向该文件的绝对路径。systemd 安装可通过 `sudo systemctl edit ccgsl.service` 在 `[Service]` 下设置该环境变量，再重启服务。设置页面只显示更新源地址。
 
-已发布的 v1.5.5 二进制仍使用 GitHub 更新地址。获得采用 Gitee 更新源的新版发行包后，可按上面的本地方式升级。
+从旧版升级时，可下载最新发行包，再按上面的方式就地升级。
 
 ## 从源码构建
 
