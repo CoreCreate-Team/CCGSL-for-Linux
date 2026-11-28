@@ -34,16 +34,21 @@ sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256
 
 ### 一条命令安装 v1.5.6
 
-在已安装 `curl` 的 Linux x86-64 服务器上复制整个命令块执行一次。命令从 GitHub 下载 v1.5.6 标签下的安装脚本和发行清单，再由脚本从 Gitee 下载发行包并校验 SHA-256，通过后开始安装。无需 GitHub 账号或令牌。
+在已安装 `curl` 的 Linux x86-64 服务器上复制整个命令块执行一次。命令优先从 Gitee 获取 v1.5.6 的安装脚本和发行清单，获取失败时使用 GitHub 上的同一标签。安装器从 Gitee 下载发行包，校验 SHA-256 后开始安装。整个过程无需登录。
 
 ```bash
 (
   set -e
-  release_base=https://raw.githubusercontent.com/CoreCreate-Team/CCGSL-for-Linux/v1.5.6
+  gitee_release=https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/raw/v1.5.6
+  github_release=https://raw.githubusercontent.com/CoreCreate-Team/CCGSL-for-Linux/v1.5.6
   work_dir=$(mktemp -d "${CCGSL_TMPDIR:-/var/tmp}/ccgsl-release.XXXXXX")
   trap 'rm -f -- "$work_dir/ccgsl-install.sh" "$work_dir/release.json"; rmdir -- "$work_dir"' EXIT
-  curl -fsSL "$release_base/ccgsl-install.sh" -o "$work_dir/ccgsl-install.sh"
-  curl -fsSL "$release_base/releases/latest.json" -o "$work_dir/release.json"
+  fetch_release_file() {
+    curl -fsSL --connect-timeout 8 --max-time 20 "$gitee_release/$1" -o "$2" ||
+      curl -fsSL --connect-timeout 8 --max-time 30 "$github_release/$1" -o "$2"
+  }
+  fetch_release_file ccgsl-install.sh "$work_dir/ccgsl-install.sh"
+  fetch_release_file releases/latest.json "$work_dir/release.json"
   sudo env CCGSL_TMPDIR="$work_dir" bash "$work_dir/ccgsl-install.sh" --version 1.5.6 \
     --manifest "$work_dir/release.json" \
     --host 127.0.0.1 --port 8080 --no-mirror
