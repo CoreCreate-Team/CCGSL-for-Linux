@@ -30,7 +30,35 @@ sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256
 
 ## 在 Debian 或 Ubuntu 上安装
 
-系统服务安装需要正在运行的 systemd 和 sudo 权限。把 [v1.5.5 安装脚本](https://github.com/CoreCreate-Team/CCGSL-for-Linux/blob/v1.5.5/ccgsl-install.sh) 放到发行包所在目录后执行：
+系统服务安装需要正在运行的 systemd 和 sudo 权限。
+
+### 一条命令安装 v1.5.5
+
+服务器装好 [GitHub CLI](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) 后，用有仓库访问权限的账号执行一次 `gh auth login --hostname github.com`。之后复制整个命令块执行一次。命令会从 GitHub 下载指定版本的脚本和发行包，校验通过后再安装。
+
+```bash
+(
+  set -e
+  repo=CoreCreate-Team/CCGSL-for-Linux
+  version=1.5.5
+  archive="ccgsl-linux-$version.tar.gz"
+  work_dir=$(mktemp -d)
+  trap 'rm -f -- "$work_dir/ccgsl-install.sh" "$work_dir/$archive" "$work_dir/$archive.sha256"; rmdir -- "$work_dir"' EXIT
+  cd "$work_dir"
+  gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' \
+    "repos/$repo/contents/ccgsl-install.sh?ref=v$version" > ccgsl-install.sh
+  gh release download "v$version" --repo "github.com/$repo" \
+    --pattern "$archive" --pattern "$archive.sha256"
+  sha256sum -c "$archive.sha256"
+  sudo bash ./ccgsl-install.sh --binary "./$archive" \
+    --sha256 "$(awk 'NR == 1 { print $1 }' "$archive.sha256")" \
+    --host 127.0.0.1 --port 8080 --no-mirror
+)
+```
+
+### 从已下载的发行包安装
+
+把 [v1.5.5 安装脚本](https://github.com/CoreCreate-Team/CCGSL-for-Linux/blob/v1.5.5/ccgsl-install.sh) 放到发行包所在目录后执行。
 
 ```bash
 sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256 &&
@@ -67,7 +95,13 @@ sha256sum -c ccgsl-linux-1.5.5.tar.gz.sha256 &&
 - **独立程序升级**。先停止旧进程，再用已校验的新版程序替换原二进制，启动时沿用同一个 `--data` 路径。
 - **卸载 systemd 部署**。用 [卸载脚本](ccgsl-uninstall.sh) 执行 `sudo bash ccgsl-uninstall.sh`。默认保留数据和系统用户。安装时修改过单元名、目录或用户的，请把相同参数传给卸载脚本。
 
-当前程序内更新和安装脚本的远程下载使用匿名请求。升级私有发行版时，请先登录 GitHub 下载，再使用本地发行包升级。
+### 程序内更新源
+
+从当前主分支构建的版本默认从 [Gitee Linux 发行版](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases) 检查和下载更新。Gitee 需要发布对应的 Linux 压缩包，并在发行清单或同名 `.sha256` 附件中提供摘要。
+
+对于私有 Gitee 仓库，请为程序单独配置仅有该仓库读取权限的凭据。把凭据保存到运行用户可读的 `0600` 文件，用 `CCGSL_GITEE_UPDATE_TOKEN_FILE` 指向该文件的绝对路径。systemd 安装可通过 `sudo systemctl edit ccgsl.service` 在 `[Service]` 下设置该环境变量，再重启服务。设置页面只显示更新源地址。
+
+已发布的 v1.5.5 二进制仍使用 GitHub 更新地址。要升级这个版本，可以用授权账号下载新发行包，再按上面的本地方式升级。
 
 ## 从源码构建
 
