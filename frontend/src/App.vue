@@ -55,6 +55,17 @@
         IsBackButtonVisible="Collapsed"
         PaneDisplayMode="Left"
         @SelectionChanged="onNav">
+        <template #PaneFooter>
+          <a class="win-nav-item ccgsl-nav-external"
+             href="https://www.coreyun.net/"
+             target="_blank"
+             rel="noopener noreferrer"
+             :aria-label="t('nav.coreyun')"
+             v-bind="{ 'tooltipservice.tooltip': t('nav.coreyun') }">
+            <img class="icon" src="./assets/coreyun-logo.png" width="16" height="16" alt="" />
+            <WinTextBlock class="label" :Text="t('nav.coreyun')" />
+          </a>
+        </template>
         <div class="ccgsl-content">
           <component :is="pages[current] ?? pages.home" />
         </div>
@@ -415,6 +426,8 @@ html, body, #app { height: 100%; margin: 0; }
 }
 .ccgsl-nav { flex: 1; display: flex; min-height: 0; }
 .ccgsl-nav .win-nav-content-inner { display: flex; flex-direction: column; }
+.ccgsl-nav-external { color: inherit; text-decoration: none; }
+.ccgsl-nav-external:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .ccgsl-content { flex: 1 1 0%; min-height: 0; min-width: 0; overflow: auto; padding: 20px 28px; }
 
 /* 服务器详情独立窗口:ServerWindowPage 的 .sw-page 以 100% 高度铺满整个标签页,
