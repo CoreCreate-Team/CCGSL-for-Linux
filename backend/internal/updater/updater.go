@@ -1,7 +1,6 @@
 // Package updater 检查启动器自身更新(发行版仓库的 Releases)。
 //
-// 更新源是**内置的**(写死在 version 包里,不再读配置):站点 https://github.com +
-// 发行仓库 CoreCreate-Team/CCGSL-for-Linux,匿名访问、不使用令牌。
+// 更新源固定为 version 包指定的 Gitee 仓库。私有仓库可使用服务器上的专用令牌文件。
 // 见 version.DefaultUpdateBase / version.DefaultUpdateRepo 与 resolveSource。
 //
 // 历史配置键 Other.updateBase / Other.updateRepo / Other.updateToken 仍保留在配置文件里
@@ -47,7 +46,7 @@ type Result struct {
 	Latest     string  `json:"latest"`
 	HasUpdate  bool    `json:"has_update"`
 	Repo       string  `json:"repo"`
-	Source     string  `json:"source,omitempty"` // 更新源站点(如 https://github.com)
+	Source     string  `json:"source,omitempty"` // 更新源站点
 	ReleaseURL string  `json:"release_url,omitempty"`
 	Assets     []Asset `json:"assets,omitempty"`
 	Error      string  `json:"error,omitempty"`
@@ -115,7 +114,7 @@ func builtinSource() source {
 }
 
 // BuiltinSourceLabel 返回内置更新源的一行展示文字(设置页只读展示用),
-// 形如 “github.com/CoreCreate-Team/CCGSL-for-Linux”。
+// 形如 “gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux”。
 //
 // 去掉协议前缀:整串由 version 里的常量拼出来,界面文字与实际请求的地址**不可能不一致**。
 func BuiltinSourceLabel() string {
@@ -151,10 +150,11 @@ func builtinSourceInUse(src source, resolveErr error) bool {
 //
 // 两条通道都会尝试(并行,耗时取决于慢的那条):
 //
-//  1. **清单通道**从 raw 地址读取静态 releases/latest.json。发行清单包含附件的 SHA-256。
+//  1. **清单通道**读取 releases/latest.json。发行清单包含附件的 SHA-256。
 //  2. **API 通道**:{base}/api/v5/repos/{repo}/releases(Gitee)或 GitHub REST。
 //
-// 两条通道都可用时的取舍(**准确**表述,不要简化成"清单优先"):
+// 内置 Gitee 以实际发布的发行版和附件为准，同版本清单用于补充 SHA-256。
+// 其他来源两条通道都可用时的取舍:
 //   - 版本号不同 → 取**较新**的那条(避免清单忘了更新导致少报新版本);
 //   - 版本号相同 → 用清单(它带 sha256 摘要,校验链更强);
 //   - 只有一条可用 → 就用那一条。
@@ -184,6 +184,29 @@ func Check(ctx context.Context) Result {
 	}()
 	api := apiChannel(ctx, src, out)
 	man := <-manCh
+	if builtinGiteeSource(src) {
+		// Git 镜像会先收到清单，发行附件由 Gitee Release 独立发布。
+		// 用已发布的附件判定可下载版本，同版本清单只用于补充校验值。
+		if !api.ok {
+			out.OK, out.Error = false, api.why
+			return out
+		}
+		if man.ok && man.res.Latest == api.res.Latest {
+			for i, asset := range api.res.Assets {
+				for _, listed := range man.res.Assets {
+					if asset.Name == listed.Name {
+						api.res.Assets[i].SHA256 = listed.SHA256
+						if listed.Size > 0 {
+							api.res.Assets[i].Size = listed.Size
+						}
+						break
+					}
+				}
+			}
+			api.res.PublishedAt = man.res.PublishedAt
+		}
+		return api.res
+	}
 
 	if man.ok && api.ok {
 		// 版本号较新者优先;版本相同(含都是当前版本)时用清单。
@@ -242,22 +265,19 @@ func apiChannel(ctx context.Context, src source, base Result) chanOutcome {
 	return chanOutcome{res: res, ok: true}
 }
 
-// httpGet 发一次带 UA 的匿名 GET,返回状态码与响应体。
-//
-// 请求采用匿名访问。私有仓库的附件可通过浏览器登录下载。
+// httpGet 读取发行接口并返回状态码与响应体。
 func httpGet(ctx context.Context, url string) (int, []byte, error) {
 	return httpRequest(ctx, http.MethodGet, url, 15*time.Second, "application/vnd.github+json")
 }
 
 // httpRequest 是 httpGet / 清单请求共用的实现(timeout 与 Accept 由调用方给)。
 func httpRequest(ctx context.Context, method, url string, timeout time.Duration, accept string) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	req, err := newUpdateRequest(ctx, method, url)
 	if err != nil {
 		return 0, nil, err
 	}
 	req.Header.Set("Accept", accept)
-	req.Header.Set("User-Agent", "CCGSL-Linux/"+version.Version)
-	resp, err := (&http.Client{Timeout: timeout}).Do(req)
+	resp, err := newUpdateClient(timeout).Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -274,6 +294,8 @@ func describeSourceError(src source, status int, err error) string {
 		return fmt.Sprintf("检查更新失败: 无法连接更新源 %s(请检查本机网络/代理是否可用): %v", src.Base, err)
 	}
 	switch {
+	case builtinGiteeSource(src) && (status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound):
+		return fmt.Sprintf("检查更新失败: 私有 Gitee 更新源返回 HTTP %d。请确认服务器已通过 %s 配置有仓库读取权限的令牌，且 Gitee 已发布 Linux 发行包", status, giteeUpdateTokenFileEnv)
 	case src.Kind == "github" && (status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound):
 		return fmt.Sprintf("检查更新失败: GitHub 匿名访问返回 HTTP %d。请用有仓库访问权限的 GitHub 账号登录 %s/%s/releases，下载 Linux 安装包后核对 SHA-256",
 			status, src.Base, src.Repo)
@@ -328,7 +350,7 @@ func checkGitee(ctx context.Context, src source, out Result) Result {
 			src.Base, src.Repo)
 		return out
 	}
-	bestTag, bestID := "", int64(0)
+	bestTag, releaseTag, bestID := "", "", int64(0)
 	for _, r := range list {
 		tag := normTag(r.TagName)
 		if tag == "" {
@@ -336,7 +358,7 @@ func checkGitee(ctx context.Context, src source, out Result) Result {
 		}
 		// 归一化后再比(去掉 v 前缀),避免 "v1.3" 与 "1.2" 被当成 0.0 比较。
 		if bestTag == "" || SemverLess(bestTag, tag) {
-			bestTag, bestID = tag, r.ID
+			bestTag, releaseTag, bestID = tag, r.TagName, r.ID
 		}
 	}
 	if bestTag == "" {
@@ -357,9 +379,10 @@ func checkGitee(ctx context.Context, src source, out Result) Result {
 	var detail struct {
 		HTMLURL string `json:"html_url"`
 		Assets  []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-			Size int64  `json:"size"`
+			Name        string `json:"name"`
+			DownloadURL string `json:"browser_download_url"`
+			URL         string `json:"url"`
+			Size        int64  `json:"size"`
 		} `json:"assets"`
 	}
 	if json.Unmarshal(body, &detail) != nil {
@@ -368,8 +391,18 @@ func checkGitee(ctx context.Context, src source, out Result) Result {
 		return out
 	}
 	out.ReleaseURL = detail.HTMLURL
+	if builtinGiteeSource(src) {
+		out.ReleaseURL = fmt.Sprintf("%s/%s/releases/tag/%s", src.Base, src.Repo, url.PathEscape(releaseTag))
+	}
 	for _, a := range detail.Assets {
-		out.Assets = append(out.Assets, Asset{Name: a.Name, URL: a.URL, Size: a.Size})
+		assetURL := a.DownloadURL
+		if assetURL == "" {
+			assetURL = a.URL
+		}
+		if builtinGiteeSource(src) && assetURL != "" {
+			assetURL = downloadURL(src, releaseTag, a.Name)
+		}
+		out.Assets = append(out.Assets, Asset{Name: a.Name, URL: assetURL, Size: a.Size})
 	}
 	return finishCheck(src, out)
 }
@@ -625,12 +658,11 @@ func Apply(ctx context.Context, progress func(pct int, msg string)) (string, err
 	assetURL, assetName := asset.URL, asset.Name
 	progress(2, "正在下载 "+assetName)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
+	req, err := newUpdateRequest(ctx, http.MethodGet, assetURL)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "CCGSL-Linux/"+version.Version)
-	resp, err := (&http.Client{Timeout: 0}).Do(req)
+	resp, err := newUpdateClient(0).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("下载失败: %w", err)
 	}
@@ -694,8 +726,8 @@ func Apply(ctx context.Context, progress func(pct int, msg string)) (string, err
 	//     十六进制 → 硬失败(发布方既然写了摘要,格式不对只能是清单坏了/被改过,
 	//     绝不能退化成"没有校验"而放行);
 	//  1. 发行包旁边同名的 <附件名>.sha256 校验文件 → 必须校验通过才安装;
-	//  2. 发行方**没有提供**校验文件(没有地址,或该地址 404/410)→ 允许安装,但完成文案
-	//     必须标注「未校验」,不能宣称校验通过(见 installDoneMessage);
+	//  2. 发行方没有提供校验文件(没有地址，或该地址 404/410)→ 内置更新源拒绝安装。
+	//     其他来源允许安装，完成文案标注「未校验」(见 installDoneMessage)；
 	//  3. 校验文件**存在但不可用**(内容不是 sha256、空文件、取不到)→ 硬失败、拒绝安装。
 	//     第 3 条是 fail-closed:校验文件的存在本身说明发布方打算提供校验,内容不合格式只能
 	//     是"文件坏了/被换掉了/地址取错了",绝不允许退化成第 2 条而静默放行。
@@ -715,6 +747,9 @@ func Apply(ctx context.Context, progress func(pct int, msg string)) (string, err
 		switch {
 		case cerr == nil:
 		case errors.Is(cerr, errNoChecksumFile):
+			if res.Builtin {
+				return "", fmt.Errorf("校验失败: 发行版没有提供 SHA-256 摘要，已放弃安装")
+			}
 			unverifiedInstall = true
 		default:
 			return "", fmt.Errorf("%w;已放弃安装,当前程序保持不变", cerr)
@@ -893,12 +928,11 @@ func fetchSHA256(ctx context.Context, url string) (string, error) {
 	if url == "" {
 		return "", errNoChecksumFile
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := newUpdateRequest(ctx, http.MethodGet, url)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "CCGSL-Linux/"+version.Version)
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := newUpdateClient(15 * time.Second).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("校验文件 %s 取不到: %w", url, err)
 	}

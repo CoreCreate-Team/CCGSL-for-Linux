@@ -2,12 +2,15 @@ package updater
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/CoreCreate-Team/CCGSL-for-Linux/backend/internal/version"
 )
 
 // ---- 清单(manifest)通道 ----
@@ -67,10 +70,21 @@ type manifestAsset struct {
 // Gitea/镜像)都按 `{base}/{repo}/raw/{ref}/{path}` 走 —— 这条路径会 302 到签名直链,
 // 必须跟随重定向(Go 的 http.Client 默认跟随)。
 func manifestURL(src source, ref string) string {
+	if builtinGiteeSource(src) {
+		endpoint := fmt.Sprintf("%s/api/v5/repos/%s/contents/%s", src.Base, src.Repo, manifestPath)
+		if ref != "HEAD" {
+			endpoint += "?ref=" + url.QueryEscape(ref)
+		}
+		return endpoint
+	}
 	if src.Kind == "github" {
 		return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s", src.Repo, ref, manifestPath)
 	}
 	return fmt.Sprintf("%s/%s/raw/%s/%s", src.Base, src.Repo, ref, manifestPath)
+}
+
+func builtinGiteeSource(src source) bool {
+	return src.Kind == "gitee" && src.Base == version.DefaultUpdateBase && src.Repo == version.DefaultUpdateRepo
 }
 
 // downloadURL 由「站点 + 仓库 + tag + 附件名」拼出附件直链。
@@ -94,11 +108,29 @@ func fetchManifest(ctx context.Context, src source) ([]byte, string, error) {
 			continue
 		}
 		if status == http.StatusOK {
+			if builtinGiteeSource(src) {
+				body, err = decodeGiteeContent(body)
+				if err != nil {
+					return nil, u, err
+				}
+			}
 			return body, u, nil
 		}
 		lastURL, lastWhy = u, fmt.Sprintf("HTTP %d", status)
 	}
 	return nil, lastURL, fmt.Errorf("发行清单读不到(%s:%s)", lastURL, lastWhy)
+}
+
+func decodeGiteeContent(body []byte) ([]byte, error) {
+	var file struct {
+		Type     string `json:"type"`
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+	}
+	if err := json.Unmarshal(body, &file); err != nil || file.Type != "file" || file.Encoding != "base64" {
+		return nil, fmt.Errorf("Gitee 发行清单没有返回 base64 文件内容")
+	}
+	return base64.StdEncoding.DecodeString(file.Content)
 }
 
 func parseManifest(body []byte) (manifestDoc, error) {

@@ -20,9 +20,9 @@ const Version = "1.5.5"
 // (或 ccgsl-linux)才算检出更新。
 const (
 	// DefaultUpdateBase 是 Linux 版内置更新源站点。
-	DefaultUpdateBase = "https://github.com"
-	// DefaultUpdateRepo 是 Linux 版 GitHub 发行仓库(owner/name)。
-	DefaultUpdateRepo = "CoreCreate-Team/CCGSL-for-Linux"
+	DefaultUpdateBase = "https://gitee.com"
+	// DefaultUpdateRepo 是 Linux 版 Gitee 更新仓库(owner/name)。
+	DefaultUpdateRepo = "shanghai-xinchuang-and-network/ccgsl-for-linux"
 
 	// LegacyDesktopRepo 记录 Windows 的旧发行仓库。Linux 更新不使用它。
 	LegacyDesktopRepo = "shanghai-xinchuang-and-network/ccgsl"
