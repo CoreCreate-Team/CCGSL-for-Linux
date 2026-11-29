@@ -4,7 +4,7 @@ package version
 const Name = "CCGSL-Linux"
 
 // Version 是当前版本号(发行版更新时递增)。
-const Version = "1.5.6"
+const Version = "1.5.7"
 
 // ---- 更新源(内置发行版仓库) ----
 //

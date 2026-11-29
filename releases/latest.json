@@ -1,16 +1,16 @@
 {
   "note": "CCGSL for Linux 的公开发行清单。Gitee 提供默认下载，GitHub Releases 提供同一发行包。",
   "schema": 1,
-  "version": "1.5.6",
-  "tag": "v1.5.6",
-  "published_at": "2026-11-28T15:27:54Z",
-  "release_url": "https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/tag/v1.5.6",
+  "version": "1.5.7",
+  "tag": "v1.5.7",
+  "published_at": "2026-11-29T15:56:54Z",
+  "release_url": "https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/tag/v1.5.7",
   "assets": [
     {
-      "name": "ccgsl-linux-1.5.6.tar.gz",
-      "sha256": "e09feb82099a554ab61e2d65500502721ce6092c867a56706813bc8af8faa0ba",
-      "size": 6368924,
-      "url": "https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/download/v1.5.6/ccgsl-linux-1.5.6.tar.gz"
+      "name": "ccgsl-linux-1.5.7.tar.gz",
+      "sha256": "29f1cf4c0b6d368b4bd3a4a3f3cab19e3f7a32bdabc0e0fec8425ef12bd0c248",
+      "size": 6043703,
+      "url": "https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/download/v1.5.7/ccgsl-linux-1.5.7.tar.gz"
     }
   ]
 }

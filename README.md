@@ -13,34 +13,34 @@ CCGSL for Linux 是运行在 Linux 上的游戏开服和管理工具。服务器
 | 备份与恢复 | 支持本地备份、CCGSL 云存档上传和恢复。跨平台恢复后，按目标 Linux 服务器的运行环境核对核心、Java 和启动参数。 |
 | AI 和 MCP | 支持 AI 开服助手、OpenAI 兼容接口及 MCP HTTP、stdio 接入。Web 界面中的 AI 写操作需要确认。 |
 
-## 下载 v1.5.6
+## 下载 v1.5.7
 
 [GitHub](https://github.com/CoreCreate-Team/CCGSL-for-Linux) 是主仓库，[Gitee](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux) 提供源码镜像和发行版。两个仓库均可公开访问。
 
-从 [Gitee v1.5.6](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/tag/v1.5.6) 或 [GitHub v1.5.6](https://github.com/CoreCreate-Team/CCGSL-for-Linux/releases/tag/v1.5.6) 下载以下文件，并将它们放在 Debian 服务器的同一目录。发行包适用于 Linux x86-64（`uname -m` 显示 `x86_64`）。ARM64 可从源码构建，游戏和运行时是否支持 ARM64 取决于对应上游。
+从 [Gitee v1.5.7](https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/releases/tag/v1.5.7) 或 [GitHub v1.5.7](https://github.com/CoreCreate-Team/CCGSL-for-Linux/releases/tag/v1.5.7) 下载以下文件，并将它们放在 Debian 服务器的同一目录。发行包适用于 Linux x86-64（`uname -m` 显示 `x86_64`）。ARM64 可从源码构建，游戏和运行时是否支持 ARM64 取决于对应上游。
 
-- `ccgsl-linux-1.5.6.tar.gz`
-- `ccgsl-linux-1.5.6.tar.gz.sha256`
+- `ccgsl-linux-1.5.7.tar.gz`
+- `ccgsl-linux-1.5.7.tar.gz.sha256`
 
-校验发行包，成功时会显示 `ccgsl-linux-1.5.6.tar.gz: OK`。
+校验发行包，成功时会显示 `ccgsl-linux-1.5.7.tar.gz: OK`。
 
 ```bash
-sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256
+sha256sum -c ccgsl-linux-1.5.7.tar.gz.sha256
 ```
 
 ## 在 Debian 或 Ubuntu 上安装
 
 系统服务安装需要正在运行的 systemd 和 sudo 权限。
 
-### 一条命令安装 v1.5.6
+### 一条命令安装 v1.5.7
 
-在已安装 `curl` 的 Linux x86-64 服务器上复制整个命令块执行一次。命令优先从 Gitee 获取 v1.5.6 的安装脚本和发行清单，获取失败时使用 GitHub 上的同一标签。安装器从 Gitee 下载发行包，校验 SHA-256 后开始安装。整个过程无需登录。
+在已安装 `curl` 的 Linux x86-64 服务器上复制整个命令块执行一次。命令优先从 Gitee 获取 v1.5.7 的安装脚本和发行清单，获取失败时使用 GitHub 上的同一标签。安装器从 Gitee 下载发行包，校验 SHA-256 后开始安装。整个过程无需登录。
 
 ```bash
 (
   set -e
-  gitee_release=https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/raw/v1.5.6
-  github_release=https://raw.githubusercontent.com/CoreCreate-Team/CCGSL-for-Linux/v1.5.6
+  gitee_release=https://gitee.com/shanghai-xinchuang-and-network/ccgsl-for-linux/raw/v1.5.7
+  github_release=https://raw.githubusercontent.com/CoreCreate-Team/CCGSL-for-Linux/v1.5.7
   work_dir=$(mktemp -d "${CCGSL_TMPDIR:-/var/tmp}/ccgsl-release.XXXXXX")
   trap 'rm -f -- "$work_dir/ccgsl-install.sh" "$work_dir/release.json"; rmdir -- "$work_dir"' EXIT
   fetch_release_file() {
@@ -49,7 +49,7 @@ sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256
   }
   fetch_release_file ccgsl-install.sh "$work_dir/ccgsl-install.sh"
   fetch_release_file releases/latest.json "$work_dir/release.json"
-  sudo env CCGSL_TMPDIR="$work_dir" bash "$work_dir/ccgsl-install.sh" --version 1.5.6 \
+  sudo env CCGSL_TMPDIR="$work_dir" bash "$work_dir/ccgsl-install.sh" --version 1.5.7 \
     --manifest "$work_dir/release.json" \
     --host 127.0.0.1 --port 8080 --no-mirror
 )
@@ -57,12 +57,12 @@ sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256
 
 ### 从已下载的发行包安装
 
-把 [v1.5.6 安装脚本](https://github.com/CoreCreate-Team/CCGSL-for-Linux/blob/v1.5.6/ccgsl-install.sh) 放到发行包所在目录后执行。
+把 [v1.5.7 安装脚本](https://github.com/CoreCreate-Team/CCGSL-for-Linux/blob/v1.5.7/ccgsl-install.sh) 放到发行包所在目录后执行。
 
 ```bash
-sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256 &&
-  sudo bash ccgsl-install.sh --binary ./ccgsl-linux-1.5.6.tar.gz \
-    --sha256 "$(awk 'NR == 1 { print $1 }' ccgsl-linux-1.5.6.tar.gz.sha256)" \
+sha256sum -c ccgsl-linux-1.5.7.tar.gz.sha256 &&
+  sudo bash ccgsl-install.sh --binary ./ccgsl-linux-1.5.7.tar.gz \
+    --sha256 "$(awk 'NR == 1 { print $1 }' ccgsl-linux-1.5.7.tar.gz.sha256)" \
     --host 127.0.0.1 --port 8080 --no-mirror
 ```
 
@@ -81,8 +81,8 @@ sudo journalctl -u ccgsl.service -n 100 --no-pager
 仅启动已构建的程序时无需安装 Go 或 Node.js，也不需要 systemd。请用普通用户执行：
 
 ```bash
-sha256sum -c ccgsl-linux-1.5.6.tar.gz.sha256 &&
-  tar -xzf ccgsl-linux-1.5.6.tar.gz &&
+sha256sum -c ccgsl-linux-1.5.7.tar.gz.sha256 &&
+  tar -xzf ccgsl-linux-1.5.7.tar.gz &&
   ./ccgsl-linux --host 127.0.0.1 --port 8720 --data "$HOME/ccgsl-data"
 ```
 
