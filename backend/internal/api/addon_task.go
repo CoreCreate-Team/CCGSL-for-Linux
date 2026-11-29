@@ -66,21 +66,45 @@ func (h *Handler) installAddon(w http.ResponseWriter, r *http.Request) {
 		loader = mods.LoaderForServerType(rec.Type)
 	}
 	dirName := mods.DirForLoader(loader, rec.Type)
+	mcVersion := strings.TrimSpace(p.MCVersion)
+	if mcVersion == "" {
+		mcVersion = rec.Version
+	}
+	source := strings.ToLower(strings.TrimSpace(p.Source))
+	if source == "" {
+		source = "modrinth"
+	}
+	if source == "hangar" && dirName != "plugins" {
+		writeErr(w, 400, "Hangar 资源需要兼容的插件加载器，请选择支持插件的服务器或插件加载器。")
+		return
+	}
 	var fileURL, fileName string
 	var err error
-	switch strings.ToLower(strings.TrimSpace(p.Source)) {
-	case "hangar":
-		fileURL, fileName, err = mods.HangarFileFor(r.Context(), p.ID, p.MCVersion, loader, p.VersionKey)
-	case "curseforge":
-		// CurseForge 与 Modrinth/Hangar 的项目 ID 与文件接口完全不同,必须单独走。
-		fileURL, fileName, err = mods.CurseForgeFile(r.Context(), p.ID, p.MCVersion,
-			loader, p.VersionKey, h.curseForgeKey())
-	case "modrinth", "":
-		fileURL, fileName, err = mods.ModrinthFileFor(r.Context(), p.ID, p.MCVersion,
-			loader, p.VersionKey, prefer)
+	var modInstall mods.ModInstall
+	withDependencies := dirName == "mods" && (source == "modrinth" || source == "curseforge")
+	apiKey := ""
+	if source == "curseforge" {
+		apiKey = h.curseForgeKey()
+	}
+	switch {
+	case withDependencies:
+		modInstall, err = mods.ResolveModInstall(r.Context(), mods.ModInstallRequest{
+			Source: source, ProjectID: p.ID, MCVersion: mcVersion, Loader: loader,
+			VersionKey: p.VersionKey, Prefer: prefer, CurseForgeKey: apiKey,
+		})
+		fileName = modInstall.FileName()
+	case source == "hangar":
+		fileURL, fileName, err = mods.HangarFileFor(r.Context(), p.ID, mcVersion, loader, p.VersionKey)
+	case source == "curseforge":
+		fileURL, fileName, err = mods.CurseForgeFile(r.Context(), p.ID, mcVersion, loader, p.VersionKey, apiKey)
+	case source == "modrinth":
+		fileURL, fileName, err = mods.ModrinthFileFor(r.Context(), p.ID, mcVersion, loader, p.VersionKey, prefer)
 	default:
 		writeErr(w, 400, fmt.Sprintf("暂不支持的资源来源 %q:目前支持 modrinth / hangar / curseforge。", p.Source))
 		return
+	}
+	if err == nil {
+		fileName, err = mods.SafeAddonFileName(fileName)
 	}
 	if err != nil {
 		writeErr(w, 502, "解析文件失败: "+err.Error())
@@ -94,18 +118,39 @@ func (h *Handler) installAddon(w http.ResponseWriter, r *http.Request) {
 	if dirName == "plugins" {
 		title = "安装插件 " + fileName
 	}
-	if _, err := h.startAsyncTask(id, "install", title, p.Server, "正在连接下载源…",
+	task, err := h.startAsyncTask(id, "install", title, p.Server, "正在连接下载源…",
 		func(ctx context.Context, t *asyncTask) (string, error) {
-			_, e := mods.InstallTo(ctx, serverDir, dirName, fileURL, fileName,
-				func(received, total int64) { t.setBytes("正在下载…", received, total) })
-			if e != nil {
+			result := mods.ModInstallResult{File: fileName}
+			var installErr error
+			if withDependencies {
+				t.setDetail("正在检查必需前置…")
+				result, installErr = modInstall.Install(ctx, serverDir,
+					func(file string, received, total int64) {
+						t.setBytes("正在下载 "+file, received, total)
+					},
+					func() bool { return t.beginNonCancellablePhase(ctx) })
+			} else {
+				_, installErr = mods.InstallTo(ctx, serverDir, dirName, fileURL, fileName,
+					func(received, total int64) { t.setBytes("正在下载…", received, total) })
+			}
+			if installErr != nil {
 				if ctx.Err() != nil {
 					return "", errTaskCancelled
 				}
-				return "", e
+				return "", installErr
 			}
-			return "已安装: " + filepath.Base(dest) + "(重启服务器生效)", nil
-		}); err != nil {
+			detail := "已安装: " + result.File
+			if result.AlreadyInstalled {
+				detail = "已存在: " + result.File
+			}
+			if added := result.Dependencies; len(added) > 0 {
+				detail += fmt.Sprintf("(已补齐 %d 个前置: %s；重启服务器生效)", len(added), strings.Join(added, "、"))
+			} else if !result.AlreadyInstalled {
+				detail += "(重启服务器生效)"
+			}
+			return detail, nil
+		})
+	if err != nil {
 		if errors.Is(err, errTaskBusy) {
 			writeErr(w, 400, "该服务器有安装任务正在进行中,请到任务中心查看进度。")
 			return
@@ -114,7 +159,7 @@ func (h *Handler) installAddon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{
-		"ok": true, "started": true, "async": true, "task_id": id,
+		"ok": true, "started": true, "async": true, "task_id": id, "run_id": task.runID(),
 		"dest": dest, "file": fileName, "loader": loader, "dir": dirName,
 		"version_key": p.VersionKey,
 	})

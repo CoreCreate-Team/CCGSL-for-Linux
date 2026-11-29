@@ -14,6 +14,7 @@ import (
 
 type TaskView struct {
 	ID    string `json:"id"`
+	RunID string `json:"run_id,omitempty"`
 	Kind  string `json:"kind"` // download / deploy / convert / install / update / backup / sched
 	Title string `json:"title"`
 	// Server 是任务所属服务器;ServerName 是同一值的兼容别名 —— 任务中心(TasksPage)

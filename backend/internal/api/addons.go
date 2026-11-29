@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CoreCreate-Team/CCGSL-for-Linux/backend/internal/mcsearch"
 	"github.com/CoreCreate-Team/CCGSL-for-Linux/backend/internal/mods"
 )
 
@@ -38,6 +39,16 @@ func (h *Handler) searchAddons(w http.ResponseWriter, r *http.Request) {
 		err   error
 	)
 	switch src {
+	case "mcmod":
+		var results []mcsearch.Result
+		results, total, err = mcsearch.SearchMCModMods(r.Context(), q, page)
+		size, via = mcsearch.MCModPageSize, "upstream"
+		for _, result := range results {
+			list = append(list, mods.Addon{
+				ID: result.URL, Title: result.Name, Description: result.Description,
+				Source: result.Source, ProjectType: result.Type, ProjectURL: result.URL,
+			})
+		}
 	case "hangar":
 		list, total, err = mods.SearchHangar(r.Context(), q, mc, size, offset)
 	case "curseforge":
@@ -52,7 +63,7 @@ func (h *Handler) searchAddons(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{
 		"addons": orEmpty(list), "total": total, "page": page, "size": size,
-		"server_side": true, "via": via,
+		"server_side": src != "mcmod", "via": via,
 	})
 }
 
@@ -67,6 +78,10 @@ func (h *Handler) curseForgeKey() string {
 
 func (h *Handler) addonVersions(w http.ResponseWriter, r *http.Request) {
 	src := r.URL.Query().Get("source")
+	if src == "mcmod" {
+		writeJSON(w, map[string]any{"versions": []string{}})
+		return
+	}
 	prefer := mods.PreferAuto
 	if r.URL.Query().Get("mcim") == "1" {
 		prefer = mods.PreferMirror
@@ -113,6 +128,9 @@ func (h *Handler) addonProjectVersions(w http.ResponseWriter, r *http.Request) {
 		err  error
 	)
 	switch source {
+	case "mcmod":
+		writeErr(w, 400, "MC 百科提供模组资料,请前往详情页查看发布版本。")
+		return
 	case "hangar":
 		list, err = mods.HangarVersions(r.Context(), id, mc, loader)
 	case "curseforge":

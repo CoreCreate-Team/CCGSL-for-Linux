@@ -194,6 +194,11 @@ func (h *Handler) startAsyncTaskReserved(id, kind, title, server, detail string,
 // wait 阻塞到任务进入终态(供「必须保持同步返回语义」的老接口使用)。
 func (t *asyncTask) wait() { <-t.done }
 
+// runID distinguishes consecutive executions that reuse the same task key.
+func (t *asyncTask) runID() string {
+	return t.started.Format(time.RFC3339Nano)
+}
+
 // finish 结束任务并释放占位(由 startAsyncTask 的 goroutine 调用一次)。
 func (t *asyncTask) finish(msg string, err error) {
 	t.mu.Lock()
@@ -315,7 +320,7 @@ func (b *taskBus) taskView(t *asyncTask) TaskView {
 		detail = errMsg
 	}
 	v := TaskView{
-		ID: t.id, Kind: t.kind, Title: t.title, Server: t.server,
+		ID: t.id, RunID: t.runID(), Kind: t.kind, Title: t.title, Server: t.server,
 		Progress: progress, Status: mapGenericStatus(status), Detail: detail,
 		Created: started.Unix(), Cancel: cancellable,
 	}

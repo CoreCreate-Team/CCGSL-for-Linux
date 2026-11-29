@@ -28,7 +28,8 @@ type Addon struct {
 	Author      string `json:"author"`
 	IconURL     string `json:"icon_url"`
 	Downloads   int64  `json:"downloads"`
-	Source      string `json:"source"` // modrinth / curseforge / hangar
+	Source      string `json:"source"` // modrinth / curseforge / hangar / mcmod
+	ProjectURL  string `json:"project_url,omitempty"`
 	Version     string `json:"version"`
 	File        string `json:"file"`
 	FileURL     string `json:"file_url"`
@@ -153,6 +154,9 @@ func SearchCurseForge(ctx context.Context, query, mcVersion, apiKey string, limi
 			Name    string `json:"name"`
 			Slug    string `json:"slug"`
 			Summary string `json:"summary"`
+			Links   struct {
+				WebsiteURL string `json:"websiteUrl"`
+			} `json:"links"`
 			Authors []struct {
 				Name string `json:"name"`
 			} `json:"authors"`
@@ -182,7 +186,7 @@ func SearchCurseForge(ctx context.Context, query, mcVersion, apiKey string, limi
 			ID: strconv.FormatInt(m.ID, 10), Slug: m.Slug, Title: m.Name,
 			Description: m.Summary, IconURL: m.Logo.ThumbnailURL,
 			Downloads: m.DownloadCount, Source: "curseforge",
-			ProjectType: projectType,
+			ProjectType: projectType, ProjectURL: curseForgeProjectURL(m.Links.WebsiteURL, m.Slug, plugins),
 		}
 		if len(m.Authors) > 0 {
 			a.Author = m.Authors[0].Name
@@ -389,8 +393,8 @@ func SearchModrinthVia(ctx context.Context, query, mcVersion string, limit, offs
 			out = append(out, Addon{
 				ID: h.ProjectID, Slug: h.Slug, Title: h.Title, Description: h.Description,
 				Author: h.Author, IconURL: h.IconURL, Downloads: h.Downloads, Source: "modrinth",
-				ProjectType: h.ProjectType,
-				ServerSide:  h.ServerSide, ClientSide: h.ClientSide,
+				ProjectType: h.ProjectType, ProjectURL: modrinthProjectURL(h.Slug, h.ProjectID),
+				ServerSide: h.ServerSide, ClientSide: h.ClientSide,
 			})
 		}
 		return out, v.TotalHits, baseTag(base), nil
@@ -419,34 +423,50 @@ type AddonVersion struct {
 
 // modrinthVersion 是 Modrinth /project/{id}/version 与 /version/{id} 的元素。
 type modrinthVersion struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	VersionNumber string   `json:"version_number"`
-	VersionType   string   `json:"version_type"` // release / beta / alpha
-	GameVersions  []string `json:"game_versions"`
-	Loaders       []string `json:"loaders"`
-	DatePublished string   `json:"date_published"`
-	Downloads     int64    `json:"downloads"`
-	Files         []struct {
-		URL      string `json:"url"`
-		Filename string `json:"filename"`
-		Primary  bool   `json:"primary"`
-	} `json:"files"`
+	ID            string         `json:"id"`
+	ProjectID     string         `json:"project_id"`
+	Name          string         `json:"name"`
+	VersionNumber string         `json:"version_number"`
+	VersionType   string         `json:"version_type"` // release / beta / alpha
+	GameVersions  []string       `json:"game_versions"`
+	Loaders       []string       `json:"loaders"`
+	Environment   string         `json:"environment"`
+	DatePublished string         `json:"date_published"`
+	Downloads     int64          `json:"downloads"`
+	Files         []modrinthFile `json:"files"`
+	Dependencies  []struct {
+		ProjectID string `json:"project_id"`
+		VersionID string `json:"version_id"`
+		FileName  string `json:"file_name"`
+		Type      string `json:"dependency_type"`
+	} `json:"dependencies"`
 }
 
-// pickFile 取版本里最合适的文件:优先上游标记的 primary,否则第一个有 URL 的。
-func (v modrinthVersion) pickFile() (string, string) {
+type modrinthFile struct {
+	URL      string            `json:"url"`
+	Filename string            `json:"filename"`
+	Primary  bool              `json:"primary"`
+	Hashes   map[string]string `json:"hashes"`
+}
+
+// primaryFile 优先取上游标记的 primary，否则取第一个有直链的文件。
+func (v modrinthVersion) primaryFile() modrinthFile {
 	for _, f := range v.Files {
 		if f.Primary && f.URL != "" {
-			return f.URL, f.Filename
+			return f
 		}
 	}
 	for _, f := range v.Files {
 		if f.URL != "" {
-			return f.URL, f.Filename
+			return f
 		}
 	}
-	return "", ""
+	return modrinthFile{}
+}
+
+func (v modrinthVersion) pickFile() (string, string) {
+	f := v.primaryFile()
+	return f.URL, f.Filename
 }
 
 // modrinthVersionPath 组装版本列表查询。loader/mc 为空时不加对应过滤。
@@ -517,66 +537,72 @@ func ModrinthFileVia(ctx context.Context, projectID, mcVersion, prefer string) (
 //     为空时按 MC 版本取最新;
 //   - versionKey 非空时按 release id 精确取(前端「模组发布版本」下拉选中项),
 //     并校验它同时适配所给的 MC 版本与加载器,不匹配就报可读错误。
-func ModrinthFileFor(ctx context.Context, projectID, mcVersion, loader, versionKey, prefer string) (file string, fileName string, err error) {
-	if key := strings.TrimSpace(versionKey); key != "" {
-		return modrinthVersionByID(ctx, projectID, key, mcVersion, loader, prefer)
+func ModrinthFileFor(ctx context.Context, projectID, mcVersion, loader, versionKey, prefer string) (string, string, error) {
+	ver, err := modrinthSelectedVersion(ctx, projectID, mcVersion, loader, versionKey, prefer)
+	if err != nil {
+		return "", "", err
 	}
-	path := modrinthVersionPath(projectID, mcVersion, loader)
-	var versions []modrinthVersion
-	var tried []string
-	var errs []error
-	for _, base := range modrinthBases(prefer) {
-		versions = versions[:0]
-		if err := getJSON(ctx, base+path, nil, &versions); err != nil {
-			tried = append(tried, base)
-			errs = append(errs, err)
-			continue
-		}
-		// 上游排序不可靠(官方新→旧 / 镜像旧→新),这里自己排成新→旧。
-		sortModrinthVersionsDesc(versions)
-		for _, ver := range versions {
-			if u, n := ver.pickFile(); u != "" {
-				return u, n, nil
-			}
-		}
-		return "", "", noFileError(mcVersion, loader)
-	}
-	if len(errs) == 1 {
-		return "", "", fmt.Errorf("解析文件失败:Modrinth 上游不可用 —— %s", upstreamReason(tried[0], errs[0]))
-	}
-	return "", "", fmt.Errorf("解析文件失败:%s", allFailedError(tried[0], errs[0], tried[1], errs[1]))
+	u, n := ver.pickFile()
+	return u, n, nil
 }
 
-// modrinthVersionByID 按发布版本 id 精确取文件,并校验版本适配性。
-func modrinthVersionByID(ctx context.Context, projectID, versionID, mcVersion, loader, prefer string) (string, string, error) {
+func modrinthSelectedVersion(ctx context.Context, projectID, mcVersion, loader, versionKey, prefer string) (modrinthVersion, error) {
+	if key := strings.TrimSpace(versionKey); key != "" {
+		return modrinthVersionByID(ctx, key, mcVersion, loader, prefer)
+	}
+	versions, err := modrinthCompatibleVersions(ctx, projectID, mcVersion, loader, prefer)
+	if err != nil {
+		return modrinthVersion{}, err
+	}
+	for _, ver := range versions {
+		if ver.primaryFile().URL != "" {
+			return ver, nil
+		}
+	}
+	return modrinthVersion{}, noFileError(mcVersion, loader)
+}
+
+// modrinthCompatibleVersions returns upstream order normalized to newest first.
+func modrinthCompatibleVersions(ctx context.Context, projectID, mcVersion, loader, prefer string) ([]modrinthVersion, error) {
+	path := modrinthVersionPath(projectID, mcVersion, loader)
+	bases := modrinthBases(prefer)
+	primary, fallback := bases[0], bases[1]
+	var versions []modrinthVersion
+	firstErr := getJSON(ctx, primary+path, nil, &versions)
+	if firstErr != nil {
+		versions = nil
+		if err := getJSON(ctx, fallback+path, nil, &versions); err != nil {
+			return nil, fmt.Errorf("解析文件失败:%s", allFailedError(primary, firstErr, fallback, err))
+		}
+	}
+	sortModrinthVersionsDesc(versions)
+	return versions, nil
+}
+
+// modrinthVersionByID 按发布版本 id 精确取文件，并校验版本适配性。
+func modrinthVersionByID(ctx context.Context, versionID, mcVersion, loader, prefer string) (modrinthVersion, error) {
+	path := "/version/" + url.PathEscape(versionID)
+	bases := modrinthBases(prefer)
 	var ver modrinthVersion
-	var tried []string
-	var errs []error
-	for _, base := range modrinthBases(prefer) {
+	firstErr := getJSON(ctx, bases[0]+path, nil, &ver)
+	if firstErr != nil {
 		ver = modrinthVersion{}
-		if err := getJSON(ctx, base+"/version/"+url.PathEscape(versionID), nil, &ver); err != nil {
-			tried = append(tried, base)
-			errs = append(errs, err)
-			continue
+		if err := getJSON(ctx, bases[1]+path, nil, &ver); err != nil {
+			return modrinthVersion{}, fmt.Errorf("解析文件失败:%s", allFailedError(bases[0], firstErr, bases[1], err))
 		}
-		// 发布版本与服务器不匹配时必须说清楚,而不是硬装一个不生效的文件。
-		if mc := strings.TrimSpace(mcVersion); mc != "" && !containsFold(ver.GameVersions, mc) {
-			return "", "", fmt.Errorf("所选发布版本 %s 不支持游戏版本 %s(它支持:%s),请改用「智能安装」或更换发布版本。",
-				versionName(ver), mc, strings.Join(ver.GameVersions, "/"))
-		}
-		if l := NormalizeLoader(loader); l != "" && IsModrinthLoader(l) && !containsFold(ver.Loaders, l) {
-			return "", "", fmt.Errorf("所选发布版本 %s 不支持加载器 %s(它支持:%s),请改用「智能安装」或更换发布版本。",
-				versionName(ver), l, strings.Join(ver.Loaders, "/"))
-		}
-		if u, n := ver.pickFile(); u != "" {
-			return u, n, nil
-		}
-		return "", "", fmt.Errorf("所选发布版本 %s 无可用文件。", versionName(ver))
 	}
-	if len(errs) == 1 {
-		return "", "", fmt.Errorf("解析文件失败:Modrinth 上游不可用 —— %s", upstreamReason(tried[0], errs[0]))
+	if mc := strings.TrimSpace(mcVersion); mc != "" && !containsFold(ver.GameVersions, mc) {
+		return modrinthVersion{}, fmt.Errorf("所选发布版本 %s 不支持游戏版本 %s(它支持:%s),请改用「智能安装」或更换发布版本。",
+			versionName(ver), mc, strings.Join(ver.GameVersions, "/"))
 	}
-	return "", "", fmt.Errorf("解析文件失败:%s", allFailedError(tried[0], errs[0], tried[1], errs[1]))
+	if l := NormalizeLoader(loader); l != "" && IsModrinthLoader(l) && !containsFold(ver.Loaders, l) {
+		return modrinthVersion{}, fmt.Errorf("所选发布版本 %s 不支持加载器 %s(它支持:%s),请改用「智能安装」或更换发布版本。",
+			versionName(ver), l, strings.Join(ver.Loaders, "/"))
+	}
+	if ver.primaryFile().URL == "" {
+		return modrinthVersion{}, fmt.Errorf("所选发布版本 %s 无可用文件。", versionName(ver))
+	}
+	return ver, nil
 }
 
 func versionName(v modrinthVersion) string {
@@ -687,6 +713,7 @@ func SearchHangar(ctx context.Context, query, mcVersion string, limit, offset in
 			ID: h.Namespace.Slug, Slug: h.Namespace.Slug, Title: h.Name, Description: h.Description,
 			Author: owner, Source: "hangar", ProjectType: "plugin",
 			IconURL: h.AvatarURL, Downloads: h.Stats.Downloads,
+			ProjectURL: projectURL("https://hangar.papermc.io", h.Namespace.Owner, h.Namespace.Slug),
 		})
 	}
 	return out, v.Pagination.Count, nil
@@ -869,7 +896,15 @@ type cfFile struct {
 	DownloadURL   string   `json:"downloadUrl"`
 	GameVersions  []string `json:"gameVersions"`
 	DownloadCount int64    `json:"downloadCount"`
-	ModLoaders    []struct {
+	Dependencies  []struct {
+		ModID        int64 `json:"modId"`
+		RelationType int   `json:"relationType"`
+	} `json:"dependencies"`
+	Hashes []struct {
+		Value string `json:"value"`
+		Algo  int    `json:"algo"`
+	} `json:"hashes"`
+	ModLoaders []struct {
 		ID      string `json:"id"`
 		Primary bool   `json:"primary"`
 	} `json:"modLoaders"`
@@ -953,9 +988,14 @@ func CurseForgeVersions(ctx context.Context, projectID, mcVersion, loader, apiKe
 
 // CurseForgeFile 取 CurseForge 项目文件的直链(独立分支,见上方说明)。
 func CurseForgeFile(ctx context.Context, projectID, mcVersion, loader, versionKey, apiKey string) (file string, fileName string, err error) {
+	f, err := curseForgeSelectedFile(ctx, projectID, mcVersion, loader, versionKey, apiKey)
+	return f.DownloadURL, f.FileName, err
+}
+
+func curseForgeSelectedFile(ctx context.Context, projectID, mcVersion, loader, versionKey, apiKey string) (cfFile, error) {
 	files, err := curseForgeFiles(ctx, projectID, mcVersion, loader, apiKey)
 	if err != nil {
-		return "", "", err
+		return cfFile{}, err
 	}
 	want := strings.TrimSpace(versionKey)
 	for _, f := range files {
@@ -965,10 +1005,10 @@ func CurseForgeFile(ctx context.Context, projectID, mcVersion, loader, versionKe
 		if f.DownloadURL == "" {
 			continue
 		}
-		return f.DownloadURL, f.FileName, nil
+		return f, nil
 	}
 	// CF API 对「作者未授权第三方下载」的文件返回 downloadUrl=null,这里给出可读原因。
-	return "", "", fmt.Errorf("CurseForge 未提供可直链下载的文件(项目 %s):该文件可能未开放第三方下载(作者未授权 API 直链),请到 CurseForge 官网手动下载后在「文件」页上传。",
+	return cfFile{}, fmt.Errorf("CurseForge 未提供可直链下载的文件(项目 %s):该文件可能未开放第三方下载(作者未授权 API 直链),请到 CurseForge 官网手动下载后在「文件」页上传。",
 		projectID)
 }
 

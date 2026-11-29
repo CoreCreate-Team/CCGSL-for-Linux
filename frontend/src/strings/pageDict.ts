@@ -1,6 +1,7 @@
 // Linux 版页面文案的 zh→en 映射(Windows 词典未覆盖的部分)。
 // 供 DOM 翻译器按整串或前缀匹配使用;键名即界面中文原文。
 export const pageDict: Record<string, string> = {
+  '所选服务器不支持这类资源。': 'The selected server does not support this type of add-on.',
   '[公告] 欢迎使用 CoreCreateGameServerLauncher': '[Notice] Welcome to CoreCreateGameServerLauncher',
   '创建我的世界或 Steam 游戏服务器,快速开始你的开服之旅': 'Create a Minecraft or Steam game server and start your journey',
   '管理、启动与配置已创建的服务器,查看运行状态': 'Manage, start and configure existing servers; check their status',

@@ -98,13 +98,43 @@ func truncate(s string, n int) string {
 // ---- MC 百科 ----
 
 var (
-	mcmodModRe     = regexp.MustCompile(`href="(https://www\.mcmod\.cn/class/\d+\.html)">([^<]+)</a>`)
+	mcmodModRe     = regexp.MustCompile(`href="(https://www\.mcmod\.cn/class/\d+\.html)"[^>]*>([^<]+)</a>`)
 	mcmodItemRe    = regexp.MustCompile(`href="(https://www\.mcmod\.cn/item/\d+\.html)">([^<]+)</a>`)
 	mcmodModpackRe = regexp.MustCompile(`href="(https://www\.mcmod\.cn/modpack/\d+\.html)">([^<]+)</a>`)
+	mcmodTotalRe   = regexp.MustCompile(`找到(?:约)?\s*([0-9]+)\s*条结果`)
 	emRe           = regexp.MustCompile(`<em[^>]*>|</em>`)
 	bodyRe         = regexp.MustCompile(`(?s)<div class="body">(.*?)</div>`)
-	itemRe         = regexp.MustCompile(`class="result-item"`)
 )
+
+const MCModPageSize = 30
+
+// SearchMCModMods returns one page of MCMod's own encyclopedia entries.
+func SearchMCModMods(ctx context.Context, query string, page int) ([]Result, int, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, 0, nil
+	}
+	params := url.Values{"key": {query}, "filter": {"0"}, "page": {strconv.Itoa(page)}}
+	raw := getText(ctx, "https://search.mcmod.cn/s?"+params.Encode())
+	return mcmodModPage(raw)
+}
+
+func mcmodModPage(raw string) ([]Result, int, error) {
+	if strings.Contains(raw, "搜索太频繁") {
+		return nil, 0, fmt.Errorf("MC 百科搜索太频繁,请稍后重试")
+	}
+	if !strings.Contains(raw, "MC百科搜索") {
+		return nil, 0, fmt.Errorf("MC 百科搜索暂不可用,请稍后重试")
+	}
+	results := mcmodSearchResults(raw, "mod", mcmodModRe, MCModPageSize)
+	total := len(results)
+	if m := mcmodTotalRe.FindStringSubmatch(raw); m != nil {
+		if count, err := strconv.Atoi(m[1]); err == nil {
+			total = max(count, len(results))
+		}
+	}
+	return results, total, nil
+}
 
 func mcmodSearch(ctx context.Context, kw, ct string, max int) []Result {
 	var filter string
@@ -118,39 +148,39 @@ func mcmodSearch(ctx context.Context, kw, ct string, max int) []Result {
 		filter, pairRe = "2", mcmodModpackRe
 	}
 	raw := getText(ctx, "https://search.mcmod.cn/s?key="+url.QueryEscape(kw)+"&filter="+filter)
-	if raw == "" || !strings.Contains(raw, "search-result-list") {
+	return mcmodSearchResults(raw, ct, pairRe, max)
+}
+
+func mcmodSearchResults(raw, ct string, pairRe *regexp.Regexp, max int) []Result {
+	begin := strings.Index(raw, `class="search-result-list"`)
+	if begin < 0 {
 		return nil
 	}
-	begin := strings.Index(raw, "search-result-list")
 	section := raw[begin:]
-	if p := strings.Index(section, `class="pagination"`); p >= 0 {
+	if p := strings.Index(section, `class="pagination`); p >= 0 {
 		section = section[:p]
 	}
 	clean := emRe.ReplaceAllString(section, "")
 
 	out := []Result{}
 	seen := map[string]bool{}
-	for _, m := range pairRe.FindAllStringSubmatch(clean, -1) {
+	for _, item := range strings.Split(clean, `class="result-item"`)[1:] {
 		if len(out) >= max {
 			break
 		}
-		link, name := m[1], cleanHTMLText(m[2])
-		if name == "" || strings.HasPrefix(name, "www.") || seen[link] {
-			continue
-		}
-		seen[link] = true
-		desc := ""
-		for _, loc := range itemRe.FindAllStringIndex(clean, -1) {
-			item := clean[loc[0]:]
-			if !strings.Contains(item, `href="`+link+`"`) {
+		for _, m := range pairRe.FindAllStringSubmatch(item, -1) {
+			link, name := m[1], cleanHTMLText(m[2])
+			if name == "" || strings.HasPrefix(name, "www.") || seen[link] {
 				continue
 			}
+			seen[link] = true
+			desc := ""
 			if bm := bodyRe.FindStringSubmatch(item); bm != nil {
 				desc = truncate(cleanHTMLText(bm[1]), descMaxRunes)
 			}
+			out = append(out, Result{Name: name, URL: link, Source: "mcmod", Type: ct, Description: desc})
 			break
 		}
-		out = append(out, Result{Name: name, URL: link, Source: "mcmod", Type: ct, Description: desc})
 	}
 	return out
 }

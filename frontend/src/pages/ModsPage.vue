@@ -1,7 +1,14 @@
 <template>
   <div class="page">
     <ReadOnlyNotice Text="当前账号为只读;把模组/插件安装到服务器需要管理员。" />
-    <WinTextBlock Text="模组 / 插件" FontSize="28" IsSemiBold />
+    <div class="page-heading">
+      <WinTextBlock Text="模组 / 插件" FontSize="28" IsSemiBold />
+      <WinButton v-if="canWrite" type="button" :aria-expanded="queueOpen"
+                 aria-controls="addon-install-queue" @click="toggleQueue">
+        <span>{{ t('addons.queue') }}</span>
+        <span class="queue-count">{{ queueCount }}</span>
+      </WinButton>
+    </div>
 
     <div class="search-row">
       <WinTextBox v-model:Text="q" PlaceholderText="搜索模组 / 插件名称…" MinWidth="120"
@@ -11,17 +18,52 @@
     </div>
 
     <div class="filters">
-      <WinComboBox :ItemsSource="typeItems" :SelectedIndex="typeIndex" MinWidth="150"
+      <WinComboBox v-if="!isMCMod" :ItemsSource="typeItems" :SelectedIndex="typeIndex" MinWidth="150"
                    @update:SelectedIndex="(i: number) => (typeIndex = i)" />
       <WinComboBox :ItemsSource="sourceItems" :SelectedIndex="sourceIndex" MinWidth="150"
                    @update:SelectedIndex="(i: number) => (sourceIndex = i)" />
-      <WinComboBox :ItemsSource="versionItems" :SelectedIndex="versionIndex" MinWidth="150"
+      <WinComboBox v-if="!isMCMod" :ItemsSource="versionItems" :SelectedIndex="versionIndex" MinWidth="150"
                    @update:SelectedIndex="(i: number) => (versionIndex = i)" />
-      <WinCheckBox v-model:IsChecked="mcim" Content="模组简介翻译/加速" MinWidth="150" />
-      <WinCheckBox v-model:IsChecked="serverOnly" Content="过滤仅客户端模组" MinWidth="150" />
+      <WinCheckBox v-if="!isMCMod" v-model:IsChecked="mcim" Content="模组简介翻译/加速" MinWidth="150" />
+      <WinCheckBox v-if="!isMCMod" v-model:IsChecked="serverOnly" Content="过滤仅客户端模组" MinWidth="150" />
     </div>
 
+    <section v-if="canWrite" v-show="queueOpen" id="addon-install-queue"
+             class="queue-panel" :aria-label="t('addons.queue')">
+      <p v-if="!addonQueue.length" class="queue-context">{{ t('addons.empty') }}</p>
+      <template v-else>
+        <div class="queue-controls">
+          <WinComboBox :ItemsSource="queueTargets" :SelectedIndex="queueTargetIndex"
+                       :PlaceholderText="t('addons.target')" :IsEnabled="!queueBusy && !queuePreparing && queueTargets.length > 0"
+                       @update:SelectedIndex="selectQueueTarget" />
+          <WinButton Style="AccentButtonStyle" :Content="t('addons.installQueue')"
+                     :IsEnabled="queueCanStart" @click="startQueue" />
+        </div>
+        <p v-if="!queueTargets.length" class="queue-context">{{ t('addons.noTargets') }}</p>
+        <p v-else-if="queueTarget" class="queue-context">
+          {{ [queueTarget.mc_version, loaderLabelFor(queueTarget)].filter(Boolean).join(' · ') }}
+        </p>
+        <ul class="queue-list">
+          <li v-for="entry in addonQueue" :key="addonKey(entry.addon)" class="queue-row">
+            <div class="queue-item">
+              <div class="queue-name">{{ entry.addon.title }}</div>
+              <div class="queue-meta">{{ platformName(entry.addon.source) }}<template v-if="entry.server"> · {{ entry.server }}</template></div>
+              <div v-if="entry.detail" class="queue-detail">{{ entry.detail }}</div>
+              <div v-else-if="entry.status === 'unknown'" class="queue-detail">{{ t('addons.unknownHint') }}</div>
+            </div>
+            <span class="queue-status" :data-status="entry.status" role="status">
+              {{ t('addons.status.' + entry.status) }}
+            </span>
+            <WinButton Style="SubtleButtonStyle" :Content="t('addons.remove')"
+                       :aria-label="t('addons.removeNamed', { name: entry.addon.title })"
+                       :IsEnabled="!queueBusy && !queuePreparing" @click="removeQueueEntry(entry.addon)" />
+          </li>
+        </ul>
+      </template>
+    </section>
+
     <WinTextBlock :Text="statusText" Opacity="0.7" Margin="0,0,0,12" TextWrapping="Wrap" />
+    <WinTextBlock v-if="installProgress" :Text="installProgress" TextWrapping="Wrap" Margin="0,0,0,8" />
     <WinTextBlock v-if="okText" :Text="okText" Foreground="#0F7B0F" TextWrapping="Wrap" Margin="0,0,0,8" />
     <WinTextBlock v-if="warnText" :Text="warnText" Foreground="#9D5D00" TextWrapping="Wrap" Margin="0,0,0,8" />
     <WinTextBlock v-if="versionErr" :Text="versionErr" Foreground="#9D5D00" TextWrapping="Wrap" Margin="0,0,0,8" />
@@ -62,9 +104,19 @@
             <div class="desc" :class="{ expanded: expanded.has(a.source + a.id) }">{{ a.description }}</div>
           </div>
         </div>
-        <div v-if="canWrite" class="card-actions">
-          <WinButton Style="AccentButtonStyle" Content="下载" MinWidth="64"
-                     HorizontalAlignment="Right" @click.stop="openServerPicker(a)" />
+        <div class="card-actions">
+          <a v-if="a.project_url" class="win-btn DefaultButtonStyle details-link"
+             :href="a.project_url" :aria-label="t('addons.detailsNamed', { name: a.title })"
+             target="_blank" rel="noopener noreferrer" @click.stop>{{ t('addons.details') }}</a>
+          <template v-if="canWrite && a.source !== 'mcmod'">
+            <WinButton Style="SubtleButtonStyle" Content="下载"
+                       :IsEnabled="!queueBusy && !installBusy" @click.stop="openServerPicker(a)" />
+            <WinButton :Style="isQueued(a) ? 'DefaultButtonStyle' : 'AccentButtonStyle'"
+                       :Content="t(isQueued(a) ? 'addons.queued' : 'addons.add')"
+                       :IsEnabled="!queueBusy && !queuePreparing && !isQueued(a)"
+                       :aria-label="t(isQueued(a) ? 'addons.queuedNamed' : 'addons.addNamed', { name: a.title })"
+                       @click.stop="addToQueue(a)" />
+          </template>
         </div>
       </div>
     </div>
@@ -92,7 +144,7 @@
     <!-- 安装选项弹窗(对齐 Windows ModPageInstall.cpp) -->
     <WinContentDialog v-if="canWrite" :IsOpen="installOpen" Title="安装选项"
                       PrimaryButtonText="开始安装" CloseButtonText="取消" DefaultButton="Primary"
-                      :IsPrimaryButtonEnabled="!installBusy && !(customMode && !canStartCustom)"
+                      :IsPrimaryButtonEnabled="!installBusy && !queueBusy && !queuePreparing && !(customMode && (!canStartCustom || releaseLoading))"
                       @primary="startInstall" @close="installOpen = false">
       <div class="dlg">
         <WinComboBox :ItemsSource="modeItems" :SelectedIndex="modeIndex" MinWidth="460"
@@ -160,14 +212,20 @@ import WinComboBox from '../wui/WinComboBox.vue'
 import WinCheckBox from '../wui/WinCheckBox.vue'
 import WinImage from '../wui/WinImage.vue'
 import WinContentDialog from '../wui/WinContentDialog.vue'
-import { apiGet, apiPost, type ServerRecord } from '../api'
-import { canWrite } from '../auth'
+import { apiGet, type ServerRecord } from '../api'
+import { authState, canWrite } from '../auth'
+import { useI18n } from '../wui/i18n/index'
+import {
+  addonKey, addonQueue, enqueueAddon, installAddonAndWait,
+  queueBusy, queuePending, queueServer, runAddonQueue,
+} from '../addonInstallQueue'
 
 interface Addon {
   id: string; slug: string; title: string; description: string
   author: string; icon_url: string; downloads: number; source: string
   file_name?: string; file_url?: string
   server_side?: string; project_type?: string
+  project_url?: string
 }
 
 // 项目发布版本(GET /api/addons/{source}/{id}/versions 的一项)。
@@ -177,10 +235,36 @@ interface AddonVersion {
   file_name?: string; file_url?: string; published_at?: string; downloads?: number
 }
 
+const { t } = useI18n()
 const q = ref('')
-const sourceValues = ['modrinth', 'curseforge', 'hangar']
-const sourceItems = [{ Content: 'Modrinth' }, { Content: 'CurseForge' }, { Content: 'Hangar' }]
+const sources = [
+  { value: 'modrinth', Content: 'Modrinth', hosts: ['modrinth.com', 'www.modrinth.com'] },
+  { value: 'curseforge', Content: 'CurseForge', hosts: ['curseforge.com', 'www.curseforge.com', 'dev.bukkit.org'] },
+  { value: 'hangar', Content: 'Hangar', hosts: ['hangar.papermc.io'] },
+  { value: 'mcmod', Content: 'MCMod', hosts: ['mcmod.cn', 'www.mcmod.cn'] },
+]
+const sourceItems = sources.map(({ Content }) => ({ Content }))
 const sourceIndex = ref(0)
+const source = computed(() => sources[sourceIndex.value]?.value ?? 'modrinth')
+const isMCMod = computed(() => source.value === 'mcmod')
+
+function platformName(value: string) {
+  return sources.find((entry) => entry.value === value)?.Content ?? value
+}
+
+function verifiedProjectURL(addon: Addon) {
+  if (!addon.project_url) return undefined
+  try {
+    const url = new URL(addon.project_url)
+    const hosts = sources.find((entry) => entry.value === addon.source)?.hosts
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port && hosts?.includes(url.hostname)) {
+      return url.href
+    }
+  } catch {
+    // An invalid provider URL has no external navigation.
+  }
+  return undefined
+}
 
 const typeValues = ['all', 'mod', 'plugin']
 const typeItems = [{ Content: '全部' }, { Content: '模组' }, { Content: '插件' }]
@@ -201,6 +285,72 @@ const serverChoices = computed(() => modTargetServers.value.map((s) => ({
   Content: `${s.name}(${serverTypeLabel(s)})`,
 })))
 function isSteamServer(s: ServerRecord) { return (s.server_type || '').toLowerCase() === 'steam' }
+const queueOpen = ref(addonQueue.value.length > 0)
+const queueCount = computed(() => addonQueue.value.filter((entry) => entry.status !== 'done').length)
+const queueServers = computed(() => modTargetServers.value.filter((s) => !isBedrock(s) && !!loaderValueFor(s)))
+const queueTargets = computed(() => queueServers.value.map((s) => ({ Content: `${s.name} (${serverTypeLabel(s)})` })))
+const queueTargetIndex = computed(() => queueServers.value.findIndex((s) => s.name === queueServer.value))
+const queueTarget = computed(() => queueServers.value[queueTargetIndex.value])
+const queueCanStart = computed(() => !!queueTarget.value && queuePending.value.length > 0
+  && !queueBusy.value && !queuePreparing.value && !installBusy.value)
+const queuePreparing = ref(false)
+
+function toggleQueue() {
+  queueOpen.value = !queueOpen.value
+  if (queueOpen.value && !queueBusy.value) void loadServers()
+}
+
+function isQueued(addon: Addon) {
+  return addonQueue.value.some((entry) => addonKey(entry.addon) === addonKey(addon) && entry.status !== 'done')
+}
+
+function addToQueue(addon: Addon) {
+  if (queuePreparing.value) return
+  // Modrinth search can report "mod" for a project with plugin releases.
+  // Use the requested kind when explicit and let the loader filter handle mixed projects.
+  const isPlugin = addon.source === 'hangar' || addon.project_type === 'plugin'
+    || (addon.source === 'modrinth' && typeValues[typeIndex.value] === 'plugin')
+  const kind = isPlugin ? 'plugin' : addon.source === 'curseforge' ? 'mod' : undefined
+  enqueueAddon(addon, mcim.value, kind)
+}
+
+function removeQueueEntry(addon: Pick<Addon, 'source' | 'id'>) {
+  if (queueBusy.value) return
+  addonQueue.value = addonQueue.value.filter((entry) => addonKey(entry.addon) !== addonKey(addon))
+}
+
+function selectQueueTarget(index: number) {
+  queueServer.value = queueServers.value[index]?.name ?? ''
+}
+
+async function startQueue() {
+  if (!queueCanStart.value) return
+  queuePreparing.value = true
+  warnText.value = ''
+  try {
+    const targetName = queueServer.value
+    if (!await loadServers()) {
+      warnText.value = t('addons.serversUnavailable')
+      return
+    }
+    const target = queueServers.value.find((s) => s.name === targetName)
+    if (!target) {
+      warnText.value = t('addons.noLongerAvailable')
+      return
+    }
+    if (queueServer.value !== targetName || installBusy.value) return
+    const loader = loaderValueFor(target)
+    const pluginServer = PLUGIN_DIR_TYPES.includes(loader)
+    const hybrid = HYBRID_SERVER_TYPES.includes(target.server_type.toLowerCase())
+    await runAddonQueue({
+      name: target.name, mc: target.mc_version || '', loader,
+      modLoader: pluginServer ? '' : loader,
+      pluginLoader: pluginServer ? loader : hybrid ? 'spigot' : '',
+    })
+  } finally {
+    queuePreparing.value = false
+  }
+}
 
 const addons = ref<Addon[]>([])
 const loading = ref(false)
@@ -209,7 +359,8 @@ const searched = ref(false)
 const via = ref('')          
 const versionErr = ref('')   
 const page = ref(1)
-const size = 24
+const searchSize = 24
+const pageSize = ref(searchSize)
 const expanded = ref<Set<string>>(new Set())
 const failedIcons = ref<Set<string>>(new Set())
 const loadingIcons = ref<Set<string>>(new Set())
@@ -222,7 +373,7 @@ const filtered = computed(() => {
   return list
 })
 const total = ref(0)
-const pages = computed(() => Math.max(1, Math.ceil(total.value / size)))
+const pages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 const paged = computed(() => filtered.value)
 const pageLabel = computed(() => `第 ${page.value} / ${pages.value} 页,共 ${total.value} 条`)
 
@@ -234,6 +385,7 @@ const state = computed<'loading' | 'error' | 'empty' | 'ok' | 'idle'>(() => {
 })
 
 const statusText = computed(() => {
+  if (isMCMod.value && !q.value.trim() && !loading.value && !err.value) return ''
   if (loading.value) return '正在加载资源列表…'
   if (err.value) return '资源列表加载失败,原因见下方,可点击「重试」。'
   if (!searched.value) return ''
@@ -244,6 +396,7 @@ const statusText = computed(() => {
 })
 
 const emptyHint = computed(() => {
+  if (isMCMod.value) return t('addons.mcmodSearchHint')
   const tips = ['换个关键词,或清空关键词浏览热门资源']
   if (selectedVersion.value) tips.push('把版本筛选改回「全部版本」')
   if (typeValues[typeIndex.value] !== 'all') tips.push('把资源类型改回「全部」')
@@ -270,7 +423,7 @@ function errorText(e: unknown) {
 // ---------- 资源类型前置校验:CurseForge 无 Key / Hangar 无模组 ----------
 function preflightMessage(): string {
   // CurseForge 无 API Key 的消息由后端原样返回,这里不预判,交给请求结果。
-  if (sourceValues[sourceIndex.value] === 'hangar' && typeIndex.value === 1) {
+  if (source.value === 'hangar' && typeIndex.value === 1) {
     return 'Hangar 平台仅有插件资源,请切换资源类型。'
   }
   return ''
@@ -280,10 +433,11 @@ let versionsGen = 0
 let searchGen = 0 
 async function loadVersions() {
   const gen = ++versionsGen
-  const src = sourceValues[sourceIndex.value]
+  const src = source.value
   rawVersions.value = []
   versionIndex.value = 0
   versionErr.value = ''
+  if (src === 'mcmod') return
   try {
     const r = await apiGet<{ versions: string[] }>(
       `/api/addons/versions?source=${src}&mcim=${mcim.value ? 1 : 0}`)
@@ -318,19 +472,20 @@ async function doSearch(targetPage = 1) {
   try {
     const kind = typeValues[typeIndex.value]
     // 服务端分页:后端返回 total,前端只渲染当页(与 Windows 版一致)。
-    const r = await apiGet<{ addons: Addon[]; total: number; via?: string }>(
+    const r = await apiGet<{ addons: Addon[]; total: number; via?: string; size?: number }>(
       `/api/addons/search?q=${encodeURIComponent(q.value.trim())}`
       + `&mc=${encodeURIComponent(selectedVersion.value)}`
-      + `&source=${sourceValues[sourceIndex.value]}&kind=${kind}`
-      + `&page=${targetPage}&size=${size}`
+      + `&source=${source.value}&kind=${kind}`
+      + `&page=${targetPage}&size=${searchSize}`
       + `&server_only=${serverOnly.value ? 1 : 0}`
       + `&mcim=${mcim.value ? 1 : 0}`)
     // 过期响应必须丢弃:来源/筛选/翻页连续操作时会有多个请求在途,
     // 慢的旧响应后到就会把新结果盖掉(下拉显示 Modrinth、列表却是 Hangar 的结果)。
     if (gen !== searchGen) return
-    addons.value = r.addons ?? []
+    addons.value = (r.addons ?? []).map((a) => ({ ...a, project_url: verifiedProjectURL(a) }))
     via.value = r.via ?? ''
     total.value = typeof r.total === 'number' && r.total > 0 ? r.total : addons.value.length
+    pageSize.value = r.size && r.size > 0 ? r.size : searchSize
   } catch (e) {
     if (gen !== searchGen) return
     addons.value = []
@@ -347,7 +502,7 @@ watch(sourceIndex, () => { void loadVersions(); void doSearch(1) })
 // MCIM 开关也会改变 /api/addons/versions 的取数偏好(镜像 or 官方),版本下拉要跟着重拉,
 // 否则关掉 MCIM 后下拉里还是镜像那边拉来的版本列表。
 watch(mcim, () => { void loadVersions() })
-watch([versionIndex, typeIndex, mcim, serverOnly], () => { void doSearch(1) })
+watch([versionIndex, typeIndex, mcim, serverOnly], () => { if (!isMCMod.value) void doSearch(1) })
 
 watch(paged, (list) => {
   const next = new Set(loadingIcons.value)
@@ -428,19 +583,23 @@ function isBedrock(s: ServerRecord | null) {
   const core = (s.core_file_name || '').toLowerCase()
   return t === 'bedrock' || core.includes('bedrock')
 }
-const PLUGIN_DIR_TYPES = ['paper', 'purpur', 'folia', 'spigot', 'bukkit',
-  'leaves', 'pufferfish', 'canvas', 'velocity', 'waterfall', 'bungeecord']
+const PLUGIN_DIR_TYPES = ['paper', 'purpur', 'folia', 'spigot', 'bukkit', 'velocity', 'waterfall', 'bungeecord']
+const HYBRID_SERVER_TYPES = ['mohist', 'arclight', 'banner', 'magma']
 function loaderDirFor(s: ServerRecord) {
-  const t = (s.server_type || '').toLowerCase()
-  return PLUGIN_DIR_TYPES.includes(t) ? 'plugins' : 'mods'
+  return PLUGIN_DIR_TYPES.includes(loaderValueFor(s)) ? 'plugins' : 'mods'
 }
 
 async function openServerPicker(a: Addon) {
+  if (queueBusy.value || queuePreparing.value || installBusy.value) return
   warnText.value = ''
   okText.value = ''
   // 与 Windows 版一致:点「下载」的这一刻重新取一次服务器列表
   // (页面挂载时只取一次的话,之后新建的服务器在列表里看不到,点下载只会一直报「还没有服务器」)。
-  await loadServers()
+  if (!await loadServers()) {
+    warnText.value = t('addons.serversUnavailable')
+    return
+  }
+  if (queueBusy.value || queuePreparing.value || installBusy.value) return
   const targets = modTargetServers.value
   if (!targets.length) {
     warnText.value = servers.value.length
@@ -475,7 +634,6 @@ const modeIndex = ref(0)
 const customMode = computed(() => modeIndex.value === 1)
 const installBusy = ref(false)
 
-const gameVersionOptions = ref<string[]>([])
 const gameVersionItems = ref<{ Content: string }[]>([])
 const gameVersionIndex = ref(0)
 const loaderOptions = ref<{ label: string; value: string }[]>([])
@@ -507,22 +665,20 @@ function stripDetected(label: string) {
 }
 
 function loaderLabelFor(s: ServerRecord | null) {
-  if (!s) return ''
-  const t = (s.server_type || '').toLowerCase()
   const map: Record<string, string> = {
     paper: 'Paper', purpur: 'Purpur', folia: 'Folia', spigot: 'Spigot', bukkit: 'Bukkit',
     fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge',
     velocity: 'Velocity', waterfall: 'Waterfall', bungeecord: 'BungeeCord',
   }
-  return map[t] ?? ''
+  return map[loaderValueFor(s)] ?? ''
 }
 
 // 智能安装时把服务器真实加载器送给后端,避免再出现「Paper 服装了 Fabric 模组」。
 const LOADER_BY_TYPE: Record<string, string> = {
   paper: 'paper', purpur: 'purpur', folia: 'folia', spigot: 'spigot', bukkit: 'bukkit',
-  leaves: 'paper', pufferfish: 'paper', canvas: 'folia',
+  leaves: 'paper', leaf: 'paper', aspaper: 'paper', pufferfish: 'paper', canvas: 'folia',
   fabric: 'fabric', quilt: 'quilt', forge: 'forge', neoforge: 'neoforge',
-  mohist: 'forge', arclight: 'forge',
+  mohist: 'forge', arclight: 'forge', banner: 'forge', magma: 'forge',
   velocity: 'velocity', waterfall: 'waterfall', bungeecord: 'bungeecord',
 }
 function loaderValueFor(s: ServerRecord | null) {
@@ -596,13 +752,14 @@ async function loadReleaseVersions() {
 }
 
 async function openInstallOptions(a: Addon, s: ServerRecord, startCustom: boolean) {
+  if (queueBusy.value || queuePreparing.value || installBusy.value) return
   installAddonRef.value = a
   installTarget.value = s
   pending.value = a
   modeIndex.value = startCustom ? 1 : 0
   installBusy.value = false
   loaderOptions.value = loaderOptionsFor(a.source)
-  const detected = loaderLabelFor(s) || LOADER_BY_TYPE[(s.server_type || '').toLowerCase()] || ''
+  const detected = loaderLabelFor(s)
   const li = loaderOptions.value.findIndex((o) => o.label === detected
     || o.label.toLowerCase() === detected.toLowerCase() || o.value.toLowerCase() === detected.toLowerCase())
   loaderIndex.value = li >= 0 ? li : 0
@@ -618,7 +775,6 @@ async function openInstallOptions(a: Addon, s: ServerRecord, startCustom: boolea
   const list: string[] = []
   if (detectedMc) list.push(`${detectedMc} (检测到)`)
   for (const v of rawVersions.value) if (v !== detectedMc) list.push(v)
-  gameVersionOptions.value = list
   gameVersionItems.value = list.map((Content) => ({ Content }))
   gameVersionIndex.value = 0
   installOpen.value = true
@@ -643,10 +799,11 @@ watch(modeIndex, (m) => {
 
 const incompatOpen = ref(false)
 const okText = ref('')
-const warnText = ref('') 
+const warnText = ref('')
+const installProgress = ref('')
 
 async function startInstall() {
-  if (installBusy.value) return
+  if (installBusy.value || queueBusy.value || queuePreparing.value) return
   const a = installAddonRef.value
   const s = installTarget.value
   installOpen.value = false
@@ -657,27 +814,33 @@ async function startInstall() {
   // 在上游按 loaders 过滤文件,并决定落到 mods/ 还是 plugins/。
   const loader = useCustom ? (loaderOptions.value[loaderIndex.value]?.value ?? '') : loaderValueFor(s)
   const versionKey = useCustom ? releaseKey.value : ''
+  const owner = authState.user?.id
   installBusy.value = true
-  err.value = ''
   okText.value = ''
+  warnText.value = ''
+  installProgress.value = t('addons.status.installing')
   try {
-    const r = await apiPost<{ dest?: string; file?: string; loader?: string; dir?: string }>(
-      '/api/addons/install', {
+    const result = await installAddonAndWait(
+      {
         source: a.source, id: a.id, mc_version: mc, server_name: s.name, mcim: mcim.value,
         loader, version_key: versionKey,
-      })
-    okText.value = r.dest
-      ? `已安装「${a.title}」到 ${s.name}:${r.dest},重启服务器生效。`
-      : `已安装「${a.title}」到 ${s.name}${r.file ? `(${r.file})` : ''},重启服务器生效。`
+      },
+      () => canWrite.value && authState.user?.id === owner,
+      (detail) => { if (detail) installProgress.value = detail },
+    )
+    const detail = result.detail || t(result.status === 'unknown' ? 'addons.unknownHint' : 'addons.status.' + result.status)
+    if (result.status === 'done') okText.value = detail
+    else warnText.value = detail
   } catch (e) {
-    const msg = String(e)
+    const msg = errorText(e)
     if (looksIncompatible(msg)) {
-      incompatOpen.value = true 
+      incompatOpen.value = true
     } else {
-      err.value = `安装失败: ${msg}`
+      warnText.value = msg
     }
   } finally {
     installBusy.value = false
+    installProgress.value = ''
   }
 }
 
@@ -698,28 +861,33 @@ async function loadServers() {
   try {
     const r = await apiGet<{ servers: ServerRecord[] }>('/api/servers')
     servers.value = r.servers ?? []
-  } catch {  }
+    return true
+  } catch {
+    return false
+  }
 }
 
 onMounted(async () => {
+  const initialSearch = searchGen
   await Promise.all([loadServers(), loadVersions()])
-  await doSearch(1)
+  if (searchGen === initialSearch) await doSearch(1)
 })
 </script>
 
 <style scoped>
+.page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .search-row { display: flex; align-items: center; margin-top: 12px; }
 .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 14px;
   align-items: start;
 }
 
 .card {
-  width: 100%; height: 136px;
+  width: 100%; min-height: 136px;
   box-sizing: border-box; margin: 0;
   padding: 10px 12px; border-radius: 10px;
   display: flex; flex-direction: column; gap: 6px;
@@ -731,7 +899,6 @@ onMounted(async () => {
 .card:hover { border-color: var(--stroke-color-card-default, #e6e6e6); }
 /* 例外:用户主动点击卡片展开简介时,只有那张卡长高(原有交互保留),
    同一行其他卡片不受影响(align-items:start),默认状态下全列表尺寸完全一致。 */
-.card.expanded { height: auto; min-height: 136px; }
 .card-body { display: flex; gap: 10px; align-items: flex-start; min-height: 0; }
 
 .icon-area { position: relative; width: 48px; height: 48px; flex: 0 0 48px; }
@@ -760,7 +927,33 @@ onMounted(async () => {
 .desc.expanded { display: block; height: auto; -webkit-line-clamp: unset; overflow: visible; }
 
 /* 按钮永远落在卡片底部同一条水平线上 */
-.card-actions { display: flex; justify-content: flex-end; margin-top: auto; flex: 0 0 auto; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: auto; }
+.details-link { text-decoration: none; }
+
+.queue-count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.queue-panel {
+  border: 1px solid var(--stroke-color-card-default, #e6e6e6);
+  border-radius: 10px;
+  margin: 12px 0;
+  padding: 12px 16px;
+  background: var(--fill-color-card-background-default, #fcfcfc);
+}
+.queue-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.queue-context { margin: 8px 0 0; color: var(--text-secondary); font-size: 13px; }
+.queue-context:first-child { margin-top: 0; }
+.queue-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.queue-row {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center;
+  border-top: 1px solid var(--stroke-color-card-default, #e6e6e6);
+  padding: 8px 0;
+}
+.queue-row:last-child { padding-bottom: 0; }
+.queue-item { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.queue-name { font-size: 14px; font-weight: 600; }
+.queue-meta, .queue-detail, .queue-status { color: var(--text-secondary); font-size: 12px; }
+.queue-detail { margin-top: 3px; }
+.queue-status[data-status="done"] { color: var(--SystemFillColorSuccessBrush, light-dark(#0f7b0f, #6ccb5f)); }
+.queue-status[data-status="failed"] { color: var(--SystemFillColorCriticalBrush, light-dark(#c42b1c, #ff99a4)); }
 
 /* 骨架卡:同尺寸灰块 */
 .skeleton-card { min-height: 110px; justify-content: flex-start; cursor: default; }
